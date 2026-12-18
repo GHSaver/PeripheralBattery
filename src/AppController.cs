@@ -37,10 +37,14 @@ namespace PeripheralBattery
         private ToolStripMenuItem _miNotify;
         private ToolStripMenuItem _miRefreshInterval;
         private ToolStripMenuItem _miLowThreshold;
+        private ToolStripMenuItem _miEstimateCalibrate;
+        private ToolStripMenuItem _miEstimateFull;
         private readonly ToolStripMenuItem[] _refreshItems = new ToolStripMenuItem[4];
         private readonly ToolStripMenuItem[] _lowItems = new ToolStripMenuItem[2];
+        private readonly ToolStripMenuItem[] _fullHourItems = new ToolStripMenuItem[3];
         private readonly int[] _refreshValues = new int[] { 10, 15, 30, 60 };
         private readonly int[] _lowValues = new int[] { 20, 30 };
+        private readonly int[] _fullHourValues = new int[] { 60, 100, 150 };
         private readonly Dictionary<string, AlertState> _alerts = new Dictionary<string, AlertState>();
         private readonly EventWaitHandle _showEvent;
         private RegisteredWaitHandle _showRegistration;
@@ -264,6 +268,22 @@ namespace PeripheralBattery
             StyleSubMenu(_miLowThreshold);
             _menu.Items.Add(_miLowThreshold);
 
+            _miEstimateCalibrate = NewItem("充满电了，开始估算", delegate { CalibrateUnreportedDevices(); });
+
+            _miEstimateFull = new ToolStripMenuItem("估算满电续航");
+            StyleItem(_miEstimateFull);
+            for (int i = 0; i < _fullHourValues.Length; i++)
+            {
+                int hours = _fullHourValues[i];
+                ToolStripMenuItem it = new ToolStripMenuItem(hours + " 小时");
+                StyleItem(it);
+                it.Click += delegate { Settings.EstimateFullHours = hours; ApplySettings(true); };
+                _fullHourItems[i] = it;
+                _miEstimateFull.DropDownItems.Add(it);
+            }
+            StyleSubMenu(_miEstimateFull);
+            _menu.Items.Add(_miEstimateFull);
+
             _menu.Items.Add(new ToolStripSeparator());
             NewItem("退出", delegate { ExitApp(); });
         }
@@ -317,6 +337,32 @@ namespace PeripheralBattery
             {
                 if (_lowItems[i] != null) _lowItems[i].Checked = Settings.LowThreshold == _lowValues[i];
             }
+            bool hasUnreported = false;
+            for (int i = 0; i < _latestReadings.Count; i++)
+            {
+                if (!_latestReadings[i].HasBattery) { hasUnreported = true; break; }
+            }
+            if (_miEstimateCalibrate != null) _miEstimateCalibrate.Enabled = hasUnreported;
+            int curFull = SettingsStore.NormalizeEstimateHours(Settings.EstimateFullHours);
+            for (int i = 0; i < _fullHourItems.Length; i++)
+            {
+                if (_fullHourItems[i] != null) _fullHourItems[i].Checked = curFull == _fullHourValues[i];
+            }
+        }
+
+        private void CalibrateUnreportedDevices()
+        {
+            bool any = false;
+            for (int i = 0; i < _latestReadings.Count; i++)
+            {
+                DeviceReading d = _latestReadings[i];
+                if (d.HasBattery) continue;
+                CalibrateEstimate(d.Id);
+                any = true;
+            }
+            if (!any) return;
+            if (Pet != null && !Pet.IsDisposed) Pet.ReactAndReport();
+            SyncMenu();
         }
 
         private void ApplyAutoStart()

@@ -773,7 +773,7 @@ namespace PeripheralBattery
             Color noteColor = CText2;
             if (!d.HasBattery)
             {
-                note = "当前连接方式未上报电量；可切到 2.4G 接收器或使用蓝牙估算";
+                note = "当前连接方式未上报电量；右键桌宠选「充满电了，开始估算」或切到 2.4G";
                 noteColor = CAmber;
             }
             else if (d.IsEstimated)
