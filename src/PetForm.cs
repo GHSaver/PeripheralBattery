@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 namespace PeripheralBattery
@@ -69,6 +70,15 @@ namespace PeripheralBattery
         private DateTime _nextMoveUtc = DateTime.MinValue;
         private DateTime _moveUntil = DateTime.MinValue;
         private bool _locked;
+        private bool _edgeMode;
+        private bool _edgeCollapsed;
+        private int _edgeSide = 1;
+        private DateTime _peekUntil = DateTime.MinValue;
+        private bool _hover;
+        private bool _fsHidden;
+        private DateTime _nextFsCheck = DateTime.MinValue;
+        private const float TabW = 34f; // 贴边收起时露出的标签宽度（逻辑像素）
+        private static readonly uint SelfPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         private bool _allowClose;
         private DateTime _lastClickUtc = DateTime.MinValue;
         private Point _lastClickPoint;
@@ -96,6 +106,27 @@ namespace PeripheralBattery
         [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
         [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
         [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObject);
+
+        // ---------- 全屏窗口检测 ----------
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int n);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
+        [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO mi);
 
         public PetForm(AppController app)
         {
@@ -130,6 +161,8 @@ namespace PeripheralBattery
             _nextMoveUtc = DateTime.UtcNow.AddSeconds(2.0);
             _nextIdleToy = DateTime.UtcNow.AddSeconds(3.5);
             _locked = app != null && app.Settings != null && app.Settings.LockPosition;
+            _edgeMode = app != null && app.Settings != null && app.Settings.EdgeHide;
+            if (_edgeMode) _edgeCollapsed = true;
         }
 
         protected override CreateParams CreateParams
@@ -193,6 +226,7 @@ namespace PeripheralBattery
         public void RefreshFromSettings()
         {
             TopMost = _app != null && _app.Settings != null && _app.Settings.TopMost;
+            DateTime now = DateTime.UtcNow;
             bool locked = _app != null && _app.Settings != null && _app.Settings.LockPosition;
             if (locked)
             {
@@ -201,9 +235,41 @@ namespace PeripheralBattery
             else if (_locked)
             {
                 // 取消位置锁定后稍等片刻再恢复左右走动
-                _nextMoveUtc = DateTime.UtcNow.AddMilliseconds(_rng.Next(1500, 3200));
+                _nextMoveUtc = now.AddMilliseconds(_rng.Next(1500, 3200));
             }
             _locked = locked;
+
+            bool edge = _app != null && _app.Settings != null && _app.Settings.EdgeHide;
+            if (edge && !_edgeMode)
+            {
+                // 开启贴边隐藏：立即收起到最近的左/右边缘
+                _edgeMode = true;
+                _edgeCollapsed = true;
+                _moving = false;
+                _idleMode = 0;
+                _idleModeUntil = DateTime.MinValue;
+                _peekUntil = now;
+            }
+            else if (!edge && _edgeMode)
+            {
+                // 关闭贴边隐藏：恢复完整显示并继续原来的左右走动
+                _edgeMode = false;
+                _edgeCollapsed = false;
+                Rectangle wa = Screen.FromControl(this).WorkingArea;
+                int x = Math.Max(wa.Left, Math.Min(Math.Max(wa.Left, wa.Right - Width), Left));
+                int y = Math.Max(wa.Top, Math.Min(Math.Max(wa.Top, wa.Bottom - Height), Top));
+                Location = new Point(x, y);
+                _nextMoveUtc = now.AddMilliseconds(_rng.Next(1500, 3200));
+                if (_app != null) _app.SavePetPosition(x, y);
+            }
+
+            bool fsHide = _app == null || _app.Settings == null || _app.Settings.FullscreenHide;
+            if (!fsHide && _fsHidden)
+            {
+                _fsHidden = false;
+                _nextMoveUtc = now.AddSeconds(2.0);
+                _nextIdleToy = now.AddSeconds(2.2);
+            }
         }
 
         // 加载多种表情/动作的皮卡丘透明 PNG（与 exe 同目录）
@@ -246,6 +312,11 @@ namespace PeripheralBattery
             _happyStart = now;
             _happyUntil = now.AddSeconds(1.35);
             _bubbleUntil = now.AddSeconds(5.2);
+            if (_edgeMode)
+            {
+                _edgeCollapsed = false;
+                _peekUntil = now.AddSeconds(6.8);
+            }
             _moving = false;
             _idleMode = 0;
             _idleModeUntil = DateTime.MinValue;
@@ -273,6 +344,11 @@ namespace PeripheralBattery
                 }
             }
             _alertLines = lines;
+            if (_edgeMode)
+            {
+                _edgeCollapsed = false;
+                _peekUntil = DateTime.UtcNow.AddSeconds(9.8);
+            }
             _alertUntil = DateTime.UtcNow.AddSeconds(9.0);
             _bubbleUntil = DateTime.MinValue;
             _moving = false;
@@ -336,6 +412,20 @@ namespace PeripheralBattery
         {
             if (_dragging) return;
             if (dt <= 0 || dt > 0.5) dt = 0.033;
+            UpdateFullscreen(now);
+
+            // 贴边隐藏模式：停在最近的屏幕左/右边缘，点击边缘标签滑出
+            if (_app != null && _app.Settings != null && _app.Settings.EdgeHide)
+            {
+                UpdateEdge(now, dt);
+                return;
+            }
+            if (_fsHidden)
+            {
+                _moving = false;
+                return;
+            }
+
             if (_app != null && _app.TrayMenu != null && _app.TrayMenu.Visible)
             {
                 if (_moving) _moving = false;
@@ -398,6 +488,124 @@ namespace PeripheralBattery
             }
             int nxi = (int)Math.Round(nx);
             if (nxi != Left) Left = nxi;
+        }
+
+        // 全屏应用在前台时自动隐藏（整窗透明、鼠标可穿透），退出全屏后自动恢复
+        private void UpdateFullscreen(DateTime now)
+        {
+            bool enabled = _app == null || _app.Settings == null || _app.Settings.FullscreenHide;
+            if (!enabled)
+            {
+                if (_fsHidden)
+                {
+                    _fsHidden = false;
+                    _nextMoveUtc = now.AddSeconds(2.0);
+                    _nextIdleToy = now.AddSeconds(2.2);
+                }
+                return;
+            }
+            if (now < _nextFsCheck) return;
+            _nextFsCheck = now.AddMilliseconds(400);
+            bool fs = IsForegroundFullscreen();
+            if (fs == _fsHidden) return;
+            _fsHidden = fs;
+            if (fs)
+            {
+                _moving = false;
+                _idleMode = 0;
+                _idleModeUntil = DateTime.MinValue;
+            }
+            else
+            {
+                _nextMoveUtc = now.AddSeconds(2.0);
+                _nextIdleToy = now.AddSeconds(2.2);
+            }
+        }
+
+        // 贴边隐藏：收起时只在屏幕左/右边缘露出标签，点击后滑出并短暂停留
+        private void UpdateEdge(DateTime now, double dt)
+        {
+            if (_fsHidden) return;
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            int maxTop = Math.Max(wa.Top, wa.Bottom - Height);
+            if (Top < wa.Top) Top = wa.Top;
+            else if (Top > maxTop) Top = maxTop;
+
+            _edgeSide = (Left + Width / 2 <= wa.Left + wa.Width / 2) ? -1 : 1;
+
+            bool hold = _hover || _dragging
+                || now < _happyUntil || now < _bubbleUntil || now < _alertUntil
+                || (_app != null && _app.TrayMenu != null && _app.TrayMenu.Visible)
+                || (_app != null && _app.IsDashboardOpen && !_edgeCollapsed);
+
+            if (_edgeCollapsed)
+            {
+                _moving = false;
+                if (_idleMode != 0)
+                {
+                    _idleMode = 0;
+                    _idleModeUntil = DateTime.MinValue;
+                }
+            }
+            else
+            {
+                UpdateIdleToy(now);
+                if (!hold && now >= _peekUntil)
+                {
+                    _edgeCollapsed = true;
+                    _idleMode = 0;
+                    _idleModeUntil = DateTime.MinValue;
+                }
+            }
+
+            int targetX = EdgeX(wa, _edgeSide, _edgeCollapsed);
+            if (Left != targetX)
+            {
+                float step = 1200f * _k * (float)dt;
+                int dx = targetX - Left;
+                int nx = Math.Abs(dx) <= step ? targetX : Left + Math.Sign(dx) * (int)Math.Round(step);
+                if (nx != Left) Left = nx;
+            }
+        }
+
+        // 贴边位置：collapsed=true 时仅露出 TabW 宽的边缘标签
+        private int EdgeX(Rectangle wa, int side, bool collapsed)
+        {
+            if (collapsed)
+            {
+                int tw = Math.Min(Width, Pxi(TabW));
+                return side < 0 ? wa.Left - Width + tw : wa.Right - tw;
+            }
+            return side < 0 ? wa.Left : Math.Max(wa.Left, wa.Right - Width);
+        }
+
+        private bool EdgeAtTarget()
+        {
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            return Left == EdgeX(wa, _edgeSide, _edgeCollapsed);
+        }
+
+        // 判断当前前台窗口是否覆盖整个显示器的全屏应用（排除普通最大化窗口与系统桌面）
+        private static bool IsForegroundFullscreen()
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            uint pid;
+            GetWindowThreadProcessId(fg, out pid);
+            if (pid == SelfPid) return false;
+            if (!IsWindowVisible(fg) || IsIconic(fg) || IsZoomed(fg)) return false;
+            StringBuilder sb = new StringBuilder(128);
+            GetClassName(fg, sb, 128);
+            string cls = sb.ToString();
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return false;
+            RECT r;
+            if (!GetWindowRect(fg, out r)) return false;
+            IntPtr mon = MonitorFromWindow(fg, 2); // MONITOR_DEFAULTTONEAREST
+            MONITORINFO mi = new MONITORINFO();
+            mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+            if (!GetMonitorInfo(mon, ref mi)) return false;
+            RECT m = mi.rcMonitor;
+            return r.Left <= m.Left + 1 && r.Top <= m.Top + 1 && r.Right >= m.Right - 1 && r.Bottom >= m.Bottom - 1;
         }
 
         // 待机小动作：偶尔挥手、坐下休息或打盹
@@ -463,12 +671,15 @@ namespace PeripheralBattery
                 using (Graphics g = Graphics.FromImage(_bmp))
                 {
                     g.Clear(Color.Transparent);
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    g.ScaleTransform(_k, _k);
-                    DrawScene(g, now);
+                    if (!_fsHidden)
+                    {
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                        g.ScaleTransform(_k, _k);
+                        DrawScene(g, now);
+                    }
                 }
                 PushLayered();
             }
@@ -529,6 +740,12 @@ namespace PeripheralBattery
 
         private void DrawScene(Graphics g, DateTime now)
         {
+            // 贴边收起完成后，只绘制露在屏幕边缘的小标签
+            if (_edgeMode && _edgeCollapsed && EdgeAtTarget())
+            {
+                DrawEdgeTab(g, now);
+                return;
+            }
             if (_spIdle != null || _sprite != null)
             {
                 DrawSpriteScene(g, now);
@@ -624,6 +841,59 @@ namespace PeripheralBattery
 
             // 电量气泡
             DrawBubble(g, now);
+        }
+
+        // 贴边收起时的边缘标签：黄色圆角小耳朵 + 红色闪电，贴在内侧屏幕边缘
+        private void DrawEdgeTab(Graphics g, DateTime now)
+        {
+            bool leftSide = _edgeSide < 0;
+            float tw = TabW;
+            float th = 78f;
+            float y = (PH - th) / 2f;
+            // 朝屏幕外侧多画 6 逻辑像素，让圆角被屏幕边缘裁掉，看起来自然贴在边上
+            const float over = 6f;
+            float rx = leftSide ? PW - tw - over : 0f;
+            float rw = tw + over;
+            RectangleF rect = new RectangleF(rx, y, rw, th);
+
+            using (GraphicsPath path = TrayIconFactory.RoundRect(rect, 14f))
+            {
+                using (LinearGradientBrush fill = new LinearGradientBrush(rect, CYellowLight, CYellow, 90f))
+                    g.FillPath(fill, path);
+                // 顶部高光
+                using (GraphicsPath hi = TrayIconFactory.RoundRect(new RectangleF(rect.X + 5f, rect.Y + 4f, rect.Width - 10f, 14f), 7f))
+                using (SolidBrush hb = new SolidBrush(Color.FromArgb(95, 255, 255, 255)))
+                    g.FillPath(hb, hi);
+                using (Pen pen = new Pen(COutline, 2.2f))
+                {
+                    pen.LineJoin = LineJoin.Round;
+                    g.DrawPath(pen, path);
+                }
+            }
+
+            // 红色闪电图标（随呼吸微微缩放，提示可点击展开）
+            float cxT = leftSide ? PW - tw / 2f : tw / 2f;
+            float cyT = PH / 2f + 1f;
+            float pulse = 0.94f + 0.06f * (float)Math.Sin(_t * 3.6f);
+            PointF[] basePts = new PointF[]
+            {
+                new PointF(3.0f, -22f),
+                new PointF(-8.5f, 2f),
+                new PointF(-1.5f, 2f),
+                new PointF(-4.5f, 22f),
+                new PointF(8.5f, -2f),
+                new PointF(1.2f, -2f)
+            };
+            PointF[] bolt = new PointF[basePts.Length];
+            for (int i = 0; i < basePts.Length; i++)
+                bolt[i] = new PointF(cxT + basePts[i].X * pulse, cyT + basePts[i].Y * pulse);
+            using (SolidBrush red = new SolidBrush(CRed))
+                g.FillPolygon(red, bolt);
+            using (Pen outline = new Pen(COutline, 1.5f))
+            {
+                outline.LineJoin = LineJoin.Round;
+                g.DrawPolygon(outline, bolt);
+            }
         }
 
         // 多姿态皮卡丘桌宠：站立/挥手/坐下/打盹/奔跑/欢呼/担心，配合动作与气泡
@@ -1208,11 +1478,25 @@ namespace PeripheralBattery
         // ------------------------------------------------------------------
         // 鼠标交互
         // ------------------------------------------------------------------
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hover = true;
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hover = false;
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
             if (e.Button == MouseButtons.Left)
             {
+                // 贴边收起状态：点击只负责展开，不进入拖动
+                if (_edgeMode && _edgeCollapsed) return;
                 _dragging = true;
                 _dragMoved = false;
                 _moving = false;
@@ -1263,16 +1547,27 @@ namespace PeripheralBattery
                     if (_app != null) _app.SavePetPosition(Left, Top);
                     _dragMoved = false;
                     _nextMoveUtc = DateTime.UtcNow.AddMilliseconds(_rng.Next(1500, 3200));
+                    if (_edgeMode) _peekUntil = DateTime.UtcNow.AddSeconds(5.5);
                     return;
                 }
             }
             DateTime now = DateTime.UtcNow;
+            if (_edgeMode && _edgeCollapsed)
+            {
+                // 点击边缘标签：滑出桌宠并显示电量气泡，稍后自动收回
+                _lastClickUtc = DateTime.MinValue;
+                _edgeCollapsed = false;
+                _peekUntil = now.AddSeconds(6.8);
+                ReactAndReport();
+                return;
+            }
             bool doubleClick = (now - _lastClickUtc).TotalMilliseconds <= SystemInformation.DoubleClickTime
                 && Math.Abs(e.X - _lastClickPoint.X) <= SystemInformation.DoubleClickSize.Width
                 && Math.Abs(e.Y - _lastClickPoint.Y) <= SystemInformation.DoubleClickSize.Height;
             if (doubleClick)
             {
                 _lastClickUtc = DateTime.MinValue;
+                if (_edgeMode) _peekUntil = now.AddSeconds(6.5);
                 if (_app != null) _app.ShowDashboard();
                 return;
             }

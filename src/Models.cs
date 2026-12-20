@@ -167,6 +167,8 @@ namespace PeripheralBattery
         public int PetX = int.MinValue;
         public int PetY = int.MinValue;
         public bool LockPosition = false;
+        public bool EdgeHide = false;
+        public bool FullscreenHide = true;
         public bool TrayHintShown = false;
 
         public AppSettings Clone()
@@ -228,6 +230,8 @@ namespace PeripheralBattery
                         case "PetX": s.PetX = ParseInt(v, int.MinValue); break;
                         case "PetY": s.PetY = ParseInt(v, int.MinValue); break;
                         case "LockPosition": s.LockPosition = ParseBool(v, s.LockPosition); break;
+                        case "EdgeHide": s.EdgeHide = ParseBool(v, s.EdgeHide); break;
+                        case "FullscreenHide": s.FullscreenHide = ParseBool(v, s.FullscreenHide); break;
                         case "TrayHintShown": s.TrayHintShown = ParseBool(v, false); break;
                     }
                 }
@@ -254,6 +258,8 @@ namespace PeripheralBattery
                 sb.AppendLine("PetX=" + s.PetX.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("PetY=" + s.PetY.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("LockPosition=" + (s.LockPosition ? "1" : "0"));
+                sb.AppendLine("EdgeHide=" + (s.EdgeHide ? "1" : "0"));
+                sb.AppendLine("FullscreenHide=" + (s.FullscreenHide ? "1" : "0"));
                 sb.AppendLine("TrayHintShown=" + (s.TrayHintShown ? "1" : "0"));
                 System.IO.File.WriteAllText(SettingsPath, sb.ToString(), System.Text.Encoding.UTF8);
             }
