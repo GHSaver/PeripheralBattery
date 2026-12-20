@@ -166,6 +166,7 @@ namespace PeripheralBattery
         public int WindowY = int.MinValue;
         public int PetX = int.MinValue;
         public int PetY = int.MinValue;
+        public bool LockPosition = false;
         public bool TrayHintShown = false;
 
         public AppSettings Clone()
@@ -226,6 +227,7 @@ namespace PeripheralBattery
                         case "WindowY": s.WindowY = ParseInt(v, int.MinValue); break;
                         case "PetX": s.PetX = ParseInt(v, int.MinValue); break;
                         case "PetY": s.PetY = ParseInt(v, int.MinValue); break;
+                        case "LockPosition": s.LockPosition = ParseBool(v, s.LockPosition); break;
                         case "TrayHintShown": s.TrayHintShown = ParseBool(v, false); break;
                     }
                 }
@@ -251,6 +253,7 @@ namespace PeripheralBattery
                 sb.AppendLine("WindowY=" + s.WindowY.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("PetX=" + s.PetX.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("PetY=" + s.PetY.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("LockPosition=" + (s.LockPosition ? "1" : "0"));
                 sb.AppendLine("TrayHintShown=" + (s.TrayHintShown ? "1" : "0"));
                 System.IO.File.WriteAllText(SettingsPath, sb.ToString(), System.Text.Encoding.UTF8);
             }

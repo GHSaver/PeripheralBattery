@@ -68,6 +68,7 @@ namespace PeripheralBattery
         private float _walkSpeed = 60f;
         private DateTime _nextMoveUtc = DateTime.MinValue;
         private DateTime _moveUntil = DateTime.MinValue;
+        private bool _locked;
         private bool _allowClose;
         private DateTime _lastClickUtc = DateTime.MinValue;
         private Point _lastClickPoint;
@@ -128,6 +129,7 @@ namespace PeripheralBattery
             _nextTwitch = DateTime.UtcNow.AddSeconds(3.5);
             _nextMoveUtc = DateTime.UtcNow.AddSeconds(2.0);
             _nextIdleToy = DateTime.UtcNow.AddSeconds(3.5);
+            _locked = app != null && app.Settings != null && app.Settings.LockPosition;
         }
 
         protected override CreateParams CreateParams
@@ -191,6 +193,17 @@ namespace PeripheralBattery
         public void RefreshFromSettings()
         {
             TopMost = _app != null && _app.Settings != null && _app.Settings.TopMost;
+            bool locked = _app != null && _app.Settings != null && _app.Settings.LockPosition;
+            if (locked)
+            {
+                _moving = false;
+            }
+            else if (_locked)
+            {
+                // 取消位置锁定后稍等片刻再恢复左右走动
+                _nextMoveUtc = DateTime.UtcNow.AddMilliseconds(_rng.Next(1500, 3200));
+            }
+            _locked = locked;
         }
 
         // 加载多种表情/动作的皮卡丘透明 PNG（与 exe 同目录）
@@ -335,6 +348,14 @@ namespace PeripheralBattery
                 _nextMoveUtc = now.AddSeconds(2.0);
             }
             if (now < _happyUntil) return;
+
+            // 已锁定位置：停在原地不再自主走动，仅保留待机小动作
+            if (_app != null && _app.Settings != null && _app.Settings.LockPosition)
+            {
+                _moving = false;
+                UpdateIdleToy(now);
+                return;
+            }
 
             if (_moving && now >= _moveUntil)
             {

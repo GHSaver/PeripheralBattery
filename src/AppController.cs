@@ -33,6 +33,7 @@ namespace PeripheralBattery
         private ToolStripMenuItem _miReport;
         private ToolStripMenuItem _miRefresh;
         private ToolStripMenuItem _miTopMost;
+        private ToolStripMenuItem _miLockPosition;
         private ToolStripMenuItem _miAutoStart;
         private ToolStripMenuItem _miNotify;
         private ToolStripMenuItem _miRefreshInterval;
@@ -237,6 +238,7 @@ namespace PeripheralBattery
             _miRefresh = NewItem("立即刷新", delegate { RequestRefresh(); });
             _menu.Items.Add(new ToolStripSeparator());
             _miTopMost = NewItem("始终置顶", delegate { ToggleSetting("topmost"); });
+            _miLockPosition = NewItem("锁定位置（原地不动）", delegate { ToggleSetting("lockpos"); });
             _miAutoStart = NewItem("开机自动启动", delegate { ToggleSetting("autostart"); });
             _miNotify = NewItem("低电量提醒", delegate { ToggleSetting("notify"); });
 
@@ -317,6 +319,7 @@ namespace PeripheralBattery
         private void ToggleSetting(string key)
         {
             if (key == "topmost") Settings.TopMost = !Settings.TopMost;
+            else if (key == "lockpos") Settings.LockPosition = !Settings.LockPosition;
             else if (key == "autostart") Settings.AutoStart = !Settings.AutoStart;
             else if (key == "notify") Settings.Notifications = !Settings.Notifications;
             ApplySettings(true);
@@ -327,6 +330,7 @@ namespace PeripheralBattery
             if (_menu == null) return;
             if (_miRefresh != null) _miRefresh.Enabled = !Monitor.IsRefreshing;
             if (_miTopMost != null) _miTopMost.Checked = Settings.TopMost;
+            if (_miLockPosition != null) _miLockPosition.Checked = Settings.LockPosition;
             if (_miAutoStart != null) _miAutoStart.Checked = Settings.AutoStart;
             if (_miNotify != null) _miNotify.Checked = Settings.Notifications;
             for (int i = 0; i < _refreshItems.Length; i++)
